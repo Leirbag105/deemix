@@ -12,6 +12,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	statSync,
 	writeFileSync,
 } from "fs";
 import { HTTPError } from "got";
@@ -54,6 +55,58 @@ const extensions = {
 
 const TEMPDIR = tmpdir() + "/deemix-imgs";
 mkdirSync(TEMPDIR, { recursive: true });
+
+
+// --- Historique des téléchargements (deemix-history.txt) ---
+// Les IDs sont gardés en mémoire. Le fichier n'est relu que s'il a été
+// modifié depuis (taille ou date), par exemple si l'utilisateur l'édite à la main.
+const historyCache = new Map<
+	string,
+	{ mtimeMs: number; size: number; ids: Set<string> }
+>();
+
+function getHistoryIds(historyPath: string): Set<string> {
+	try {
+		const stat = statSync(historyPath);
+		const cached = historyCache.get(historyPath);
+		if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+			return cached.ids;
+		}
+		const ids = new Set<string>();
+		for (const line of readFileSync(historyPath, "utf8").split(/\r?\n/)) {
+			const id = line.split(" | ")[0].trim();
+			if (id) ids.add(id);
+		}
+		historyCache.set(historyPath, {
+			mtimeMs: stat.mtimeMs,
+			size: stat.size,
+			ids,
+		});
+		return ids;
+	} catch {
+		// Fichier absent ou illisible : historique vide
+		historyCache.delete(historyPath);
+		return new Set<string>();
+	}
+}
+
+// Met à jour la date/taille mémorisées après notre propre écriture,
+// pour ne pas relire le fichier inutilement.
+function refreshHistoryStamp(historyPath: string) {
+	const cached = historyCache.get(historyPath);
+	try {
+		const stat = statSync(historyPath);
+		if (cached) {
+			cached.mtimeMs = stat.mtimeMs;
+			cached.size = stat.size;
+		} else {
+			// Premier ajout (fichier vient d'être créé) : on le charge normalement
+			getHistoryIds(historyPath);
+		}
+	} catch {
+		historyCache.delete(historyPath);
+	}
+}
 
 export class Downloader {
 	dz: Deezer;
@@ -512,41 +565,41 @@ export class Downloader {
 	}
 
 	/**
-	 * Vérifie si l'ID d'un morceau est déjà dans deemix-history.txt
-	 * (lignes au format "ID | Artiste - Titre").
+	 * Vérifie si l'ID d'un morceau est déjà dans deemix-history.txt.
 	 */
 	isInHistory(id: number | string): boolean {
-		try {
-			const historyPath = `${this.settings.downloadLocation}/deemix-history.txt`;
-			if (!existsSync(historyPath)) return false;
-			const wanted = String(id);
-			return readFileSync(historyPath, "utf8")
-				.split(/\r?\n/)
-				.some((line) => line.split(" | ")[0].trim() === wanted);
-		} catch (e) {
-			console.error("Impossible de lire deemix-history.txt :", e);
-			return false;
-		}
+		return getHistoryIds(this.getHistoryPath()).has(String(id));
 	}
 
 	/**
 	 * Ajoute une ligne "ID | Artiste - Titre" dans deemix-history.txt,
 	 * à la racine du dossier de téléchargement choisi dans les paramètres.
+	 * Un ID déjà présent n'est pas réécrit.
 	 * Une erreur d'écriture ne doit jamais interrompre un téléchargement.
 	 */
 	addToHistory(item: { id: number; title: string; artist: string }) {
 		try {
-			const historyPath = `${this.settings.downloadLocation}/deemix-history.txt`;
+			const historyPath = this.getHistoryPath();
+			const ids = getHistoryIds(historyPath);
+			const id = String(item.id);
+			if (ids.has(id)) return;
+
 			const clean = (value: string) =>
 				String(value ?? "").replaceAll(/[\r\n]+/g, " ");
 			appendFileSync(
 				historyPath,
-				`${item.id} | ${clean(item.artist)} - ${clean(item.title)}\n`,
+				`${id} | ${clean(item.artist)} - ${clean(item.title)}\n`,
 				"utf8"
 			);
+			ids.add(id);
+			refreshHistoryStamp(historyPath);
 		} catch (e) {
 			console.error("Impossible d'écrire dans deemix-history.txt :", e);
 		}
+	}
+
+	getHistoryPath(): string {
+		return `${this.settings.downloadLocation}/deemix-history.txt`;
 	}
 
 	async downloadWrapper(
