@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
+	rmSync,
 	rmdirSync,
 	statSync,
 	unlinkSync,
@@ -49,6 +50,7 @@ export interface HistoryArtist {
 
 export interface RemoveFilesResult {
 	deleted: number;
+	foldersDeleted: number;
 	notFound: number;
 	removedHistoryLines: number;
 }
@@ -326,6 +328,25 @@ function indexAudioFiles(root: string) {
 	return index;
 }
 
+const folderMatchesArtist = (folderName: string, artist: string) => {
+	const wantedName = simplify(artist);
+	return wantedName !== "" && simplify(folderName) === wantedName;
+};
+
+// Dossier de l'artiste parmi les dossiers qui contiennent le fichier
+// (le plus haut dont le nom correspond à l'artiste), ou null.
+function findArtistFolder(root: string, filePath: string, artist: string) {
+	const rel = relative(root, dirname(filePath));
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+	const parts = rel.split(sep);
+	for (let i = 0; i < parts.length; i++) {
+		if (folderMatchesArtist(parts[i], artist)) {
+			return resolve(root, ...parts.slice(0, i + 1));
+		}
+	}
+	return null;
+}
+
 function removeEmptyParents(root: string, startFolder: string) {
 	let folder = startFolder;
 	while (folder !== root && isInside(root, folder)) {
@@ -340,7 +361,8 @@ function removeEmptyParents(root: string, startFolder: string) {
 }
 
 /**
- * Supprime du dossier de téléchargement les morceaux des artistes donnés,
+ * Supprime du dossier de téléchargement les morceaux des artistes donnés ainsi que
+ * leur dossier (avec tout son contenu : albums, pochettes...),
  * puis retire leurs lignes de deemix-history.txt (ainsi, si l'artiste est un jour
  * retiré de la liste des ignorés, ses morceaux pourront être retéléchargés).
  * Rien n'est jamais supprimé en dehors du dossier de téléchargement.
@@ -351,6 +373,7 @@ export function deleteTracksOfArtists(
 ): RemoveFilesResult {
 	const result: RemoveFilesResult = {
 		deleted: 0,
+		foldersDeleted: 0,
 		notFound: 0,
 		removedHistoryLines: 0,
 	};
@@ -376,6 +399,8 @@ export function deleteTracksOfArtists(
 
 	let audioIndex: Map<string, string[]> | null = null;
 	const alreadyDeleted = new Set<string>();
+	const artistFolders = new Set<string>();
+	const missingEntries: HistoryEntry[] = [];
 
 	for (const entry of targets) {
 		const candidates: string[] = [];
@@ -391,6 +416,8 @@ export function deleteTracksOfArtists(
 		let deletedOne = false;
 		for (const file of candidates) {
 			if (!isInside(root, file) || alreadyDeleted.has(file)) continue;
+			const artistFolder = findArtistFolder(root, file, entry.artist);
+			if (artistFolder) artistFolders.add(artistFolder);
 			try {
 				if (!statSync(file).isFile()) continue;
 				unlinkSync(file);
@@ -403,6 +430,42 @@ export function deleteTracksOfArtists(
 		}
 
 		if (deletedOne) result.deleted += 1;
+		else missingEntries.push(entry);
+	}
+
+	// Dossiers des artistes : ceux repérés via les chemins des morceaux,
+	// et les dossiers de premier niveau portant le nom de l'artiste.
+	try {
+		for (const item of readdirSync(root, { withFileTypes: true })) {
+			if (!item.isDirectory()) continue;
+			if (artists.some((artist) => folderMatchesArtist(item.name, artist))) {
+				artistFolders.add(resolve(root, item.name));
+			}
+		}
+	} catch {
+		// dossier illisible : on garde seulement ceux repérés via l'historique
+	}
+
+	const removedFolders: string[] = [];
+	for (const folder of [...artistFolders].sort((a, b) => a.length - b.length)) {
+		if (folder === root || !isInside(root, folder) || !existsSync(folder)) continue;
+		try {
+			rmSync(folder, { recursive: true, force: true });
+			removedFolders.push(folder);
+			result.foldersDeleted += 1;
+			removeEmptyParents(root, dirname(folder));
+		} catch {
+			// dossier verrouillé : on continue
+		}
+	}
+
+	// Un morceau introuvable seul, mais dont le dossier d'artiste a été supprimé,
+	// est considéré comme supprimé.
+	for (const entry of missingEntries) {
+		const removedWithFolder = removedFolders.some((folder) =>
+			folderMatchesArtist(basename(folder), entry.artist)
+		);
+		if (removedWithFolder) result.deleted += 1;
 		else result.notFound += 1;
 	}
 

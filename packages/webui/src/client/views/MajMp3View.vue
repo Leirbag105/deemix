@@ -96,6 +96,7 @@ async function ignoreSelected() {
 			t("majMp3.done", {
 				ignored: result.ignored,
 				deleted: result.deleted,
+				folders: result.foldersDeleted ?? 0,
 			}),
 			"done"
 		);

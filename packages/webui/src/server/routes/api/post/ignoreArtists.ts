@@ -8,7 +8,7 @@ export interface IgnoreArtistsData {
 }
 
 // 1. Ajoute les artistes cochés dans "Artiste Ignoré.txt"
-// 2. Supprime leurs morceaux du dossier de téléchargement
+// 2. Supprime leurs morceaux et leur dossier du dossier de téléchargement
 const handler: ApiHandler["handler"] = (req, res) => {
 	const deemix = req.app.get("deemix");
 	const downloadLocation: string = deemix.settings.downloadLocation;
@@ -28,6 +28,7 @@ const handler: ApiHandler["handler"] = (req, res) => {
 			result: true,
 			ignored: added.length,
 			deleted: files.deleted,
+			foldersDeleted: files.foldersDeleted,
 			notFound: files.notFound,
 			removedHistoryLines: files.removedHistoryLines,
 			ignoredFile: utils.IGNORED_FILENAME,
