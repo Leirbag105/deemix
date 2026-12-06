@@ -1,4 +1,13 @@
-export const mainNavItems = [
+interface NavItem {
+	name: string;
+	routerName: string;
+	icon: string;
+	label?: string;
+	/** Texte affiché tel quel (non traduit) */
+	rawLabel?: string;
+}
+
+export const mainNavItems: NavItem[] = [
 	{
 		name: "home",
 		routerName: "Home",
@@ -16,6 +25,12 @@ export const mainNavItems = [
 		routerName: "Favorites",
 		icon: "star",
 		label: "sidebar.favorites",
+	},
+	{
+		name: "majMp3",
+		routerName: "MajMp3",
+		icon: "library_music",
+		rawLabel: "Maj_mp3",
 	},
 	{
 		name: "charts",

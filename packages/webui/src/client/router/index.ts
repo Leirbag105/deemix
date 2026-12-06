@@ -12,6 +12,7 @@ import Charts from "@/views/ChartsView.vue";
 import Errors from "@/views/ErrorsView.vue";
 import Favorites from "@/views/FavoritesView.vue";
 import Home from "@/views/HomeView.vue";
+import MajMp3 from "@/views/MajMp3View.vue";
 import InfoArl from "@/views/InfoArl.vue";
 import InfoSpotifyFeatures from "@/views/InfoSpotifyFeatures.vue";
 import Tracklist from "@/views/TracklistView.vue";
@@ -70,6 +71,14 @@ const routes: RouteRecordRaw[] = [
 		path: "/favorites",
 		name: "Favorites",
 		component: Favorites,
+		meta: {
+			notKeepAlive: true,
+		},
+	},
+	{
+		path: "/maj-mp3",
+		name: "MajMp3",
+		component: MajMp3,
 		meta: {
 			notKeepAlive: true,
 		},

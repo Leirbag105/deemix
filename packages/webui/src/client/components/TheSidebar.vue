@@ -85,7 +85,7 @@ function handleNavClick() {
 					:class="{ hidden: hasSlimSidebar }"
 					class="whitespace-no-wrap ml-3 overflow-hidden capitalize"
 				>
-					{{ t(link.label) }}
+					{{ link.rawLabel ?? t(link.label ?? "") }}
 				</span>
 				<span
 					v-if="link.name === 'about' && updateAvailable"

@@ -6,3 +6,4 @@ export * from "./localpaths.js";
 export * from "./pathtemplates.js";
 export * from "./getPreferredBitrate.js";
 export * from "./downloadImage.js";
+export * from "./history.js";

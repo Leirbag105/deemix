@@ -18,6 +18,7 @@ import getUserFavorites from "./getUserFavorites.js";
 import getQueue from "./getQueue.js";
 import spotifyStatus from "./spotifyStatus.js";
 import checkForUpdates from "./checkForUpdates.js";
+import getHistoryArtists from "./getHistoryArtists.js";
 
 export default [
 	connect,
@@ -40,4 +41,5 @@ export default [
 	getQueue,
 	spotifyStatus,
 	checkForUpdates,
+	getHistoryArtists,
 ];

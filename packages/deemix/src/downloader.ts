@@ -7,14 +7,7 @@ import {
 	type APIAlbum,
 	type APITrack,
 } from "deezer-sdk";
-import {
-	appendFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	statSync,
-	writeFileSync,
-} from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { HTTPError } from "got";
 import { tmpdir } from "os";
 import { streamTrack } from "./decryption.js";
@@ -33,6 +26,11 @@ import { shellEscape } from "./utils/core.js";
 import { downloadImage } from "./utils/downloadImage.js";
 import { checkShouldDownload, tagTrack } from "./utils/downloadUtils.js";
 import { getPreferredBitrate } from "./utils/getPreferredBitrate.js";
+import {
+	appendHistoryEntry,
+	isArtistIgnored,
+	isInHistory,
+} from "./utils/history.js";
 import {
 	generateAlbumName,
 	generateArtistName,
@@ -56,57 +54,6 @@ const extensions = {
 const TEMPDIR = tmpdir() + "/deemix-imgs";
 mkdirSync(TEMPDIR, { recursive: true });
 
-
-// --- Historique des téléchargements (deemix-history.txt) ---
-// Les IDs sont gardés en mémoire. Le fichier n'est relu que s'il a été
-// modifié depuis (taille ou date), par exemple si l'utilisateur l'édite à la main.
-const historyCache = new Map<
-	string,
-	{ mtimeMs: number; size: number; ids: Set<string> }
->();
-
-function getHistoryIds(historyPath: string): Set<string> {
-	try {
-		const stat = statSync(historyPath);
-		const cached = historyCache.get(historyPath);
-		if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-			return cached.ids;
-		}
-		const ids = new Set<string>();
-		for (const line of readFileSync(historyPath, "utf8").split(/\r?\n/)) {
-			const id = line.split(" | ")[0].trim();
-			if (id) ids.add(id);
-		}
-		historyCache.set(historyPath, {
-			mtimeMs: stat.mtimeMs,
-			size: stat.size,
-			ids,
-		});
-		return ids;
-	} catch {
-		// Fichier absent ou illisible : historique vide
-		historyCache.delete(historyPath);
-		return new Set<string>();
-	}
-}
-
-// Met à jour la date/taille mémorisées après notre propre écriture,
-// pour ne pas relire le fichier inutilement.
-function refreshHistoryStamp(historyPath: string) {
-	const cached = historyCache.get(historyPath);
-	try {
-		const stat = statSync(historyPath);
-		if (cached) {
-			cached.mtimeMs = stat.mtimeMs;
-			cached.size = stat.size;
-		} else {
-			// Premier ajout (fichier vient d'être créé) : on le charge normalement
-			getHistoryIds(historyPath);
-		}
-	} catch {
-		historyCache.delete(historyPath);
-	}
-}
 
 export class Downloader {
 	dz: Deezer;
@@ -226,8 +173,12 @@ export class Downloader {
 			artist: trackAPI.artist.name,
 		};
 
-		// Morceau déjà présent dans deemix-history.txt : on ne le retélécharge pas
-		if (this.isInHistory(trackAPI.id)) {
+		// Morceau déjà présent dans deemix-history.txt, ou artiste ignoré
+		// ("Artiste Ignoré.txt") : on ne télécharge pas
+		if (
+			isInHistory(this.settings.downloadLocation, trackAPI.id) ||
+			isArtistIgnored(this.settings.downloadLocation, trackAPI.artist.name)
+		) {
 			if (!this.downloadObject.extrasPath) {
 				this.downloadObject.extrasPath = this.settings.downloadLocation;
 			}
@@ -547,7 +498,7 @@ export class Downloader {
 		this.downloadObject.downloaded += 1;
 
 		// Historique des téléchargements réussis
-		this.addToHistory(itemData);
+		this.addToHistory(itemData, writepath);
 
 		if (this.listener) {
 			this.listener.send("updateQueue", {
@@ -565,41 +516,22 @@ export class Downloader {
 	}
 
 	/**
-	 * Vérifie si l'ID d'un morceau est déjà dans deemix-history.txt.
+	 * Ajoute le morceau dans deemix-history.txt, à la racine du dossier de
+	 * téléchargement (ligne "ID | Artiste | Titre | chemin"). Un ID déjà présent
+	 * n'est pas réécrit. Une erreur d'écriture ne doit jamais interrompre un téléchargement.
 	 */
-	isInHistory(id: number | string): boolean {
-		return getHistoryIds(this.getHistoryPath()).has(String(id));
-	}
-
-	/**
-	 * Ajoute une ligne "ID | Artiste - Titre" dans deemix-history.txt,
-	 * à la racine du dossier de téléchargement choisi dans les paramètres.
-	 * Un ID déjà présent n'est pas réécrit.
-	 * Une erreur d'écriture ne doit jamais interrompre un téléchargement.
-	 */
-	addToHistory(item: { id: number; title: string; artist: string }) {
+	addToHistory(
+		item: { id: number; title: string; artist: string },
+		filePath: string
+	) {
 		try {
-			const historyPath = this.getHistoryPath();
-			const ids = getHistoryIds(historyPath);
-			const id = String(item.id);
-			if (ids.has(id)) return;
-
-			const clean = (value: string) =>
-				String(value ?? "").replaceAll(/[\r\n]+/g, " ");
-			appendFileSync(
-				historyPath,
-				`${id} | ${clean(item.artist)} - ${clean(item.title)}\n`,
-				"utf8"
-			);
-			ids.add(id);
-			refreshHistoryStamp(historyPath);
+			appendHistoryEntry(this.settings.downloadLocation, {
+				...item,
+				filePath,
+			});
 		} catch (e) {
 			console.error("Impossible d'écrire dans deemix-history.txt :", e);
 		}
-	}
-
-	getHistoryPath(): string {
-		return `${this.settings.downloadLocation}/deemix-history.txt`;
 	}
 
 	async downloadWrapper(
