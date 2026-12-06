@@ -76,6 +76,8 @@ const simplify = (value: string) =>
 		.toLowerCase()
 		.replaceAll(/[^\p{L}\p{N}]/gu, "");
 
+export const simplifyText = simplify;
+
 const cleanField = (value: string) =>
 	String(value ?? "")
 		.replaceAll(/[\r\n]+/g, " ")

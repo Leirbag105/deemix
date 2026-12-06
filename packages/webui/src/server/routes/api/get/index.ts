@@ -19,6 +19,7 @@ import getQueue from "./getQueue.js";
 import spotifyStatus from "./spotifyStatus.js";
 import checkForUpdates from "./checkForUpdates.js";
 import getHistoryArtists from "./getHistoryArtists.js";
+import searchNewTracks from "./searchNewTracks.js";
 
 export default [
 	connect,
@@ -42,4 +43,5 @@ export default [
 	spotifyStatus,
 	checkForUpdates,
 	getHistoryArtists,
+	searchNewTracks,
 ];

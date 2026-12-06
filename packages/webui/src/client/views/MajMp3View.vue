@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { fetchData, postToServer } from "@/utils/api-utils";
+import { sendAddToQueue } from "@/utils/downloads";
 import { toast } from "@/utils/toasts";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
@@ -8,6 +9,15 @@ interface HistoryArtist {
 	name: string;
 	count: number;
 	ignored: boolean;
+}
+
+interface NewAlbum {
+	artist: string;
+	albumId: number;
+	albumTitle: string;
+	releaseDate: string;
+	link: string;
+	tracks: { id: number; title: string }[];
 }
 
 const { t } = useI18n();
@@ -110,6 +120,96 @@ async function ignoreSelected() {
 	} finally {
 		isWorking.value = false;
 	}
+}
+
+// --- Recherche de nouveautés sur Deezer ---
+const searchDays = ref(90);
+const isSearching = ref(false);
+const searchDone = ref(false);
+const searchStopped = ref(false);
+const searchProgress = ref(0);
+const searchTotal = ref(0);
+const searchErrors = ref<string[]>([]);
+const newAlbums = ref<NewAlbum[]>([]);
+const selectedAlbums = ref<Set<number>>(new Set());
+let stopRequested = false;
+
+async function searchNewTracks() {
+	if (isSearching.value) return;
+	isSearching.value = true;
+	searchDone.value = false;
+	searchStopped.value = false;
+	stopRequested = false;
+	newAlbums.value = [];
+	selectedAlbums.value = new Set();
+	searchErrors.value = [];
+	searchProgress.value = 0;
+	searchTotal.value = 0;
+
+	try {
+		// La recherche se fait par petits lots d'artistes pour afficher la progression
+		let offset: number | null = 0;
+		while (offset !== null && !stopRequested) {
+			const data = await fetchData("searchNewTracks", {
+				offset,
+				limit: 3,
+				days: searchDays.value,
+			});
+
+			searchTotal.value = data.total ?? 0;
+			const known = new Set(newAlbums.value.map((album) => album.albumId));
+			const added = (data.found ?? []).filter(
+				(album: NewAlbum) => !known.has(album.albumId)
+			);
+			newAlbums.value = [...newAlbums.value, ...added].sort((a, b) =>
+				b.releaseDate.localeCompare(a.releaseDate)
+			);
+			searchErrors.value = [...searchErrors.value, ...(data.errors ?? [])];
+
+			offset = data.nextOffset ?? null;
+			searchProgress.value =
+				offset === null
+					? searchTotal.value
+					: Math.min(offset, searchTotal.value);
+		}
+		searchStopped.value = stopRequested;
+		searchDone.value = true;
+	} catch (error) {
+		console.error(error);
+		toast(t("majMp3.error"), "error");
+	} finally {
+		isSearching.value = false;
+	}
+}
+
+function stopSearch() {
+	stopRequested = true;
+}
+
+function toggleAlbum(album: NewAlbum) {
+	const next = new Set(selectedAlbums.value);
+	if (next.has(album.albumId)) next.delete(album.albumId);
+	else next.add(album.albumId);
+	selectedAlbums.value = next;
+}
+
+function selectAllAlbums() {
+	selectedAlbums.value = new Set(newAlbums.value.map((album) => album.albumId));
+}
+
+function clearAlbums() {
+	selectedAlbums.value = new Set();
+}
+
+function downloadSelectedAlbums() {
+	const links = newAlbums.value
+		.filter((album) => selectedAlbums.value.has(album.albumId))
+		.map((album) => album.link);
+	if (links.length === 0) return;
+
+	sendAddToQueue(links.join(";"));
+	toast(t("majMp3.addedToQueue", { count: links.length }), "done");
+	selectedAlbums.value = new Set();
 }
 
 onMounted(loadArtists);
@@ -220,6 +320,115 @@ onMounted(loadArtists);
 					{{ t("majMp3.cancel") }}
 				</button>
 			</div>
+
+			<section class="mt-10">
+				<h2 class="mb-2 text-3xl">{{ t("majMp3.newTitle") }}</h2>
+				<p class="mb-3">{{ t("majMp3.newIntro") }}</p>
+
+				<div class="mb-4 flex flex-wrap items-center gap-2">
+					<label class="flex items-center gap-2">
+						{{ t("majMp3.period") }}
+						<select v-model.number="searchDays" :disabled="isSearching">
+							<option :value="30">{{ t("majMp3.days", { count: 30 }) }}</option>
+							<option :value="90">{{ t("majMp3.days", { count: 90 }) }}</option>
+							<option :value="180">{{ t("majMp3.days", { count: 180 }) }}</option>
+							<option :value="365">{{ t("majMp3.days", { count: 365 }) }}</option>
+						</select>
+					</label>
+					<button
+						class="btn btn-primary"
+						type="button"
+						:disabled="isSearching"
+						@click="searchNewTracks"
+					>
+						{{ t("majMp3.searchButton") }}
+					</button>
+					<button
+						v-if="isSearching"
+						class="btn btn-flat"
+						type="button"
+						@click="stopSearch"
+					>
+						{{ t("majMp3.stop") }}
+					</button>
+				</div>
+
+				<p v-if="isSearching" class="mb-3" aria-live="polite">
+					{{
+						t("majMp3.searching", {
+							done: searchProgress,
+							total: searchTotal,
+						})
+					}}
+				</p>
+				<p v-else-if="searchDone" class="mb-3" aria-live="polite">
+					{{
+						t(searchStopped ? "majMp3.searchStopped" : "majMp3.searchFinished", {
+							count: newAlbums.length,
+						})
+					}}
+				</p>
+				<p v-if="searchErrors.length > 0 && !isSearching" class="mb-3 text-sm opacity-70">
+					{{ t("majMp3.searchErrors", { count: searchErrors.length }) }}
+				</p>
+
+				<p v-if="searchDone && newAlbums.length === 0">
+					{{ t("majMp3.noNew") }}
+				</p>
+
+				<template v-if="newAlbums.length > 0">
+					<div class="mb-3 flex flex-wrap items-center gap-2">
+						<button class="btn btn-flat" type="button" @click="selectAllAlbums">
+							{{ t("majMp3.selectAllAlbums") }}
+						</button>
+						<button
+							class="btn btn-flat"
+							type="button"
+							:disabled="selectedAlbums.size === 0"
+							@click="clearAlbums"
+						>
+							{{ t("majMp3.clear") }}
+						</button>
+						<span class="ml-2 opacity-70">
+							{{ t("majMp3.albumsSelected", { count: selectedAlbums.size }) }}
+						</span>
+					</div>
+
+					<ul class="mb-4 max-h-[55vh] overflow-y-auto" aria-label="new albums">
+						<li v-for="album in newAlbums" :key="album.albumId">
+							<label
+								class="hover:bg-panels-bg flex cursor-pointer items-start gap-3 rounded px-2 py-1"
+							>
+								<input
+									type="checkbox"
+									class="accent-primary mt-1 h-4 w-4"
+									:checked="selectedAlbums.has(album.albumId)"
+									@change="toggleAlbum(album)"
+								/>
+								<span>
+									<span>{{ album.artist }} - {{ album.albumTitle }}</span>
+									<span class="text-sm opacity-60">
+										({{ album.releaseDate }},
+										{{ t("majMp3.newTracks", { count: album.tracks.length }) }})
+									</span>
+									<span class="block text-sm opacity-60">
+										{{ album.tracks.map((track) => track.title).join(" · ") }}
+									</span>
+								</span>
+							</label>
+						</li>
+					</ul>
+
+					<button
+						class="btn btn-primary"
+						type="button"
+						:disabled="selectedAlbums.size === 0"
+						@click="downloadSelectedAlbums"
+					>
+						{{ t("majMp3.downloadButton") }}
+					</button>
+				</template>
+			</section>
 		</template>
 	</div>
 </template>
