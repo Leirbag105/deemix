@@ -5,7 +5,6 @@ import { type ApiHandler } from "../../../types.js";
 
 const path: ApiHandler["path"] = "/searchNewTracks";
 
-const DAY = 24 * 60 * 60 * 1000;
 const PAUSE_MS = 120; // petite pause entre deux appels, pour ne pas dépasser le quota de Deezer
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -59,24 +58,34 @@ async function resolveArtistId(
 	return null;
 }
 
-// Cherche, pour une partie des artistes de deemix-history.txt (hors artistes ignorés),
-// les morceaux d'albums récents qui ne sont pas encore dans l'historique.
-// Le client appelle cette route par lots (offset/limit) pour afficher la progression.
+// Cherche, pour les artistes choisis (paramètre "artists" : liste JSON de noms,
+// 5 maximum par appel), les morceaux de leurs albums Deezer qui ne sont pas encore
+// dans deemix-history.txt. Les artistes ignorés sont toujours exclus.
+// Le client appelle cette route par petits lots pour afficher la progression.
 const handler: ApiHandler["handler"] = async (req, res) => {
 	if (!sessionDZ[req.session.id]) sessionDZ[req.session.id] = new Deezer();
 	const dz = sessionDZ[req.session.id];
 	const deemix = req.app.get("deemix");
 	const downloadLocation: string = deemix.settings.downloadLocation;
 
-	const offset = Math.max(0, parseInt(String(req.query.offset)) || 0);
-	const limit = Math.min(5, Math.max(1, parseInt(String(req.query.limit)) || 3));
-	const days = Math.min(730, Math.max(1, parseInt(String(req.query.days)) || 90));
+	let requested: string[] = [];
+	try {
+		const parsed = JSON.parse(String(req.query.artists ?? "[]"));
+		if (Array.isArray(parsed)) {
+			requested = parsed.map((name) => String(name)).slice(0, 5);
+		}
+	} catch {
+		requested = [];
+	}
 
 	const ignored = utils.getIgnoredArtists(downloadLocation);
 	const historyIds = utils.getHistoryIds(downloadLocation);
 	const entries = utils.readHistoryEntries(downloadLocation);
+	const wanted = new Set(
+		requested.map((name) => utils.normalizeArtistName(name))
+	);
 
-	// Artistes de l'historique (hors ignorés) et morceaux déjà possédés (artiste + titre)
+	// Artistes demandés (hors ignorés) et morceaux déjà possédés (artiste + titre)
 	const groups = new Map<string, HistoryArtistGroup>();
 	const ownedKeys = new Set<string>();
 	for (const entry of entries) {
@@ -85,17 +94,13 @@ const handler: ApiHandler["handler"] = async (req, res) => {
 			utils.simplifyText(entry.artist) + utils.simplifyText(entry.title)
 		);
 		const key = utils.normalizeArtistName(entry.artist);
-		if (ignored.has(key)) continue;
+		if (ignored.has(key) || !wanted.has(key)) continue;
 		const group = groups.get(key) ?? { name: entry.artist, trackIds: [] };
 		group.trackIds.push(entry.id);
 		groups.set(key, group);
 	}
-	const artists = [...groups.values()].sort((a, b) =>
-		a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-	);
+	const chunk = [...groups.values()];
 
-	const chunk = artists.slice(offset, offset + limit);
-	const since = Date.now() - days * DAY;
 	const found: any[] = [];
 	const seenAlbums = new Set<number>();
 	const errors: string[] = [];
@@ -112,12 +117,7 @@ const handler: ApiHandler["handler"] = async (req, res) => {
 			const albums: any = await dz.api.get_artist_albums(artistId, {
 				limit: 100,
 			});
-			const recentAlbums = (albums?.data ?? []).filter(
-				(album: any) =>
-					album.release_date && Date.parse(album.release_date) >= since
-			);
-
-			for (const album of recentAlbums) {
+			for (const album of albums?.data ?? []) {
 				if (seenAlbums.has(album.id)) continue;
 				seenAlbums.add(album.id);
 
@@ -142,7 +142,7 @@ const handler: ApiHandler["handler"] = async (req, res) => {
 					artist: artist.name,
 					albumId: album.id,
 					albumTitle: album.title,
-					releaseDate: album.release_date,
+					releaseDate: album.release_date ?? "",
 					link: `https://www.deezer.com/album/${album.id}`,
 					tracks: newTracks,
 				});
@@ -154,13 +154,7 @@ const handler: ApiHandler["handler"] = async (req, res) => {
 		await sleep(PAUSE_MS);
 	}
 
-	const nextOffset = offset + limit;
-	res.send({
-		total: artists.length,
-		nextOffset: nextOffset < artists.length ? nextOffset : null,
-		found,
-		errors,
-	});
+	res.send({ found, errors });
 };
 
 const apiHandler: ApiHandler = { path, handler };

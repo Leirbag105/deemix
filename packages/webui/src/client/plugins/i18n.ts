@@ -1,9 +1,17 @@
+import { watch } from "vue";
 import { createI18n } from "vue-i18n";
 
 import { locales } from "@/lang";
 
-const storedLocale = localStorage.getItem("locale");
-const DEFAULT_LANG = storedLocale || "en";
+// Langue mémorisée lors d'une précédente session (anglais si aucune ou inconnue)
+let storedLocale: string | null = null;
+try {
+	storedLocale = localStorage.getItem("locale");
+} catch {
+	storedLocale = null;
+}
+const DEFAULT_LANG =
+	storedLocale && storedLocale in locales ? storedLocale : "en";
 
 document.querySelector("html").setAttribute("lang", DEFAULT_LANG);
 
@@ -36,6 +44,16 @@ const i18n = createI18n({
 			return 2;
 		},
 	},
+});
+
+// Mémorise la langue choisie dans les paramètres pour le prochain lancement
+watch(i18n.global.locale, (newLocale) => {
+	try {
+		localStorage.setItem("locale", newLocale);
+	} catch {
+		// stockage indisponible : la langue ne sera simplement pas mémorisée
+	}
+	document.querySelector("html")?.setAttribute("lang", newLocale);
 });
 
 export default i18n;

@@ -123,7 +123,6 @@ async function ignoreSelected() {
 }
 
 // --- Recherche de nouveautés sur Deezer ---
-const searchDays = ref(90);
 const isSearching = ref(false);
 const searchDone = ref(false);
 const searchStopped = ref(false);
@@ -135,7 +134,7 @@ const selectedAlbums = ref<Set<number>>(new Set());
 let stopRequested = false;
 
 async function searchNewTracks() {
-	if (isSearching.value) return;
+	if (isSearching.value || selected.value.size === 0) return;
 	isSearching.value = true;
 	searchDone.value = false;
 	searchStopped.value = false;
@@ -144,19 +143,19 @@ async function searchNewTracks() {
 	selectedAlbums.value = new Set();
 	searchErrors.value = [];
 	searchProgress.value = 0;
-	searchTotal.value = 0;
+
+	// Artistes cochés au moment du lancement, traités par petits lots
+	const names = [...selected.value];
+	searchTotal.value = names.length;
+	const batchSize = 3;
 
 	try {
-		// La recherche se fait par petits lots d'artistes pour afficher la progression
-		let offset: number | null = 0;
-		while (offset !== null && !stopRequested) {
+		for (let i = 0; i < names.length && !stopRequested; i += batchSize) {
+			const batch = names.slice(i, i + batchSize);
 			const data = await fetchData("searchNewTracks", {
-				offset,
-				limit: 3,
-				days: searchDays.value,
+				artists: JSON.stringify(batch),
 			});
 
-			searchTotal.value = data.total ?? 0;
 			const known = new Set(newAlbums.value.map((album) => album.albumId));
 			const added = (data.found ?? []).filter(
 				(album: NewAlbum) => !known.has(album.albumId)
@@ -165,12 +164,7 @@ async function searchNewTracks() {
 				b.releaseDate.localeCompare(a.releaseDate)
 			);
 			searchErrors.value = [...searchErrors.value, ...(data.errors ?? [])];
-
-			offset = data.nextOffset ?? null;
-			searchProgress.value =
-				offset === null
-					? searchTotal.value
-					: Math.min(offset, searchTotal.value);
+			searchProgress.value = Math.min(i + batch.length, names.length);
 		}
 		searchStopped.value = stopRequested;
 		searchDone.value = true;
@@ -284,6 +278,14 @@ onMounted(loadArtists);
 				>
 					{{ t("majMp3.ignoreButton") }}
 				</button>
+				<button
+					class="btn btn-primary ml-2"
+					type="button"
+					:disabled="selectedCount === 0 || isSearching"
+					@click="searchNewTracks"
+				>
+					{{ t("majMp3.searchButton") }}
+				</button>
 			</div>
 
 			<div
@@ -321,34 +323,11 @@ onMounted(loadArtists);
 				</button>
 			</div>
 
-			<section class="mt-10">
+			<section v-if="isSearching || searchDone" class="mt-10">
 				<h2 class="mb-2 text-3xl">{{ t("majMp3.newTitle") }}</h2>
-				<p class="mb-3">{{ t("majMp3.newIntro") }}</p>
 
-				<div class="mb-4 flex flex-wrap items-center gap-2">
-					<label class="flex items-center gap-2">
-						{{ t("majMp3.period") }}
-						<select v-model.number="searchDays" :disabled="isSearching">
-							<option :value="30">{{ t("majMp3.days", { count: 30 }) }}</option>
-							<option :value="90">{{ t("majMp3.days", { count: 90 }) }}</option>
-							<option :value="180">{{ t("majMp3.days", { count: 180 }) }}</option>
-							<option :value="365">{{ t("majMp3.days", { count: 365 }) }}</option>
-						</select>
-					</label>
-					<button
-						class="btn btn-primary"
-						type="button"
-						:disabled="isSearching"
-						@click="searchNewTracks"
-					>
-						{{ t("majMp3.searchButton") }}
-					</button>
-					<button
-						v-if="isSearching"
-						class="btn btn-flat"
-						type="button"
-						@click="stopSearch"
-					>
+				<div v-if="isSearching" class="mb-4">
+					<button class="btn btn-flat" type="button" @click="stopSearch">
 						{{ t("majMp3.stop") }}
 					</button>
 				</div>
