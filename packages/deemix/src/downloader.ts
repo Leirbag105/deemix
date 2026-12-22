@@ -30,6 +30,8 @@ import {
 	appendHistoryEntry,
 	isArtistIgnored,
 	isInHistory,
+	isOwnedByTitle,
+	recordHistoryError,
 } from "./utils/history.js";
 import {
 	generateAlbumName,
@@ -173,10 +175,16 @@ export class Downloader {
 			artist: trackAPI.artist.name,
 		};
 
-		// Morceau déjà présent dans deemix-history.txt, ou artiste ignoré
-		// ("Artiste Ignoré.txt") : on ne télécharge pas
+		// Morceau déjà présent dans deemix-history.txt (même ID, ou même artiste et
+		// même titre sous un autre ID), ou artiste ignoré ("Artiste Ignoré.txt") :
+		// on ne télécharge pas
 		if (
 			isInHistory(this.settings.downloadLocation, trackAPI.id) ||
+			isOwnedByTitle(
+				this.settings.downloadLocation,
+				trackAPI.artist.name,
+				trackAPI.title
+			) ||
 			isArtistIgnored(this.settings.downloadLocation, trackAPI.artist.name)
 		) {
 			if (!this.downloadObject.extrasPath) {
@@ -531,6 +539,7 @@ export class Downloader {
 			});
 		} catch (e) {
 			console.error("Impossible d'écrire dans deemix-history.txt :", e);
+			recordHistoryError(e);
 		}
 	}
 

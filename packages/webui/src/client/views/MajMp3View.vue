@@ -24,6 +24,13 @@ const { t } = useI18n();
 
 const artists = ref<HistoryArtist[]>([]);
 const downloadLocation = ref("");
+const historyInfo = ref<{
+	path: string;
+	exists: boolean;
+	entries: number;
+	modified: string | null;
+	error: string | null;
+}>({ path: "", exists: false, entries: 0, modified: null, error: null });
 const isLoading = ref(true);
 const isWorking = ref(false);
 const isConfirming = ref(false);
@@ -52,6 +59,13 @@ async function loadArtists() {
 		const data = await fetchData("getHistoryArtists");
 		artists.value = data.artists ?? [];
 		downloadLocation.value = data.downloadLocation ?? "";
+		historyInfo.value = {
+			path: data.historyPath ?? "",
+			exists: Boolean(data.historyExists),
+			entries: data.historyEntries ?? 0,
+			modified: data.historyModified ?? null,
+			error: data.historyError ?? null,
+		};
 		// On ne garde cochés que les artistes encore présents
 		const names = new Set<string>(artists.value.map((artist) => artist.name));
 		selected.value = new Set(
@@ -147,7 +161,7 @@ async function searchNewTracks() {
 	// Artistes cochés au moment du lancement, traités par petits lots
 	const names = [...selected.value];
 	searchTotal.value = names.length;
-	const batchSize = 3;
+	const batchSize = 2;
 
 	try {
 		for (let i = 0; i < names.length && !stopRequested; i += batchSize) {
@@ -215,6 +229,23 @@ onMounted(loadArtists);
 		<p class="mb-1">{{ t("majMp3.intro") }}</p>
 		<p v-if="downloadLocation" class="mb-6 text-sm opacity-70">
 			{{ t("majMp3.folder", { path: downloadLocation }) }}
+		</p>
+
+		<p v-if="historyInfo.path" class="mb-1 text-sm opacity-70">
+			{{
+				historyInfo.exists
+					? t("majMp3.historyInfo", {
+							path: historyInfo.path,
+							count: historyInfo.entries,
+							date: historyInfo.modified
+								? new Date(historyInfo.modified).toLocaleString()
+								: "-",
+						})
+					: t("majMp3.historyMissing", { path: historyInfo.path })
+			}}
+		</p>
+		<p v-if="historyInfo.error" class="mb-1 text-sm text-red-400">
+			{{ t("majMp3.historyError", { error: historyInfo.error }) }}
 		</p>
 
 		<div v-if="isLoading">{{ t("majMp3.loading") }}</div>

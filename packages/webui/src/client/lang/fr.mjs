@@ -520,6 +520,9 @@ const fr = {
 		albumsSelected: "{count} album(s) sélectionné(s)",
 		downloadButton: "Télécharger la sélection",
 		addedToQueue: "{count} album(s) ajouté(s) à la file de téléchargement.",
+		historyInfo: "Fichier d'historique : {path} ({count} morceau(x), dernière modification : {date})",
+		historyMissing: "Fichier d'historique : {path} (pas encore créé)",
+		historyError: "Dernière erreur d'écriture dans l'historique : {error}",
 	},
 	tracklist: {
 		downloadSelection: "Télécharger la sélection",

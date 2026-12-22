@@ -1,3 +1,4 @@
+import { statSync } from "fs";
 import { type ApiHandler } from "../../../types.js";
 import { utils } from "deemix";
 
@@ -14,7 +15,23 @@ const handler: ApiHandler["handler"] = (req, res) => {
 		ignored: ignored.has(utils.normalizeArtistName(artist.name)),
 	}));
 
+	// Informations de diagnostic sur le fichier d'historique réellement utilisé
+	const historyPath = utils.getHistoryPath(downloadLocation);
+	let historyModified: string | null = null;
+	let historyExists = false;
+	try {
+		historyModified = statSync(historyPath).mtime.toISOString();
+		historyExists = true;
+	} catch {
+		historyExists = false;
+	}
+
 	res.send({
+		historyPath,
+		historyExists,
+		historyModified,
+		historyEntries: utils.readHistoryEntries(downloadLocation).length,
+		historyError: utils.getLastHistoryError(),
 		downloadLocation,
 		historyFile: utils.HISTORY_FILENAME,
 		artists,

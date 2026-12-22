@@ -520,6 +520,9 @@ const en = {
 		albumsSelected: "{count} album(s) selected",
 		downloadButton: "Download selection",
 		addedToQueue: "{count} album(s) added to the download queue.",
+		historyInfo: "History file: {path} ({count} track(s), last modified: {date})",
+		historyMissing: "History file: {path} (not created yet)",
+		historyError: "Last error while writing the history: {error}",
 	},
 	tracklist: {
 		downloadSelection: "Download selection",

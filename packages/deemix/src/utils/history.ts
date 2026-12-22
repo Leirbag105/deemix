@@ -1,16 +1,21 @@
 import {
 	appendFileSync,
 	existsSync,
-	readdirSync,
 	readFileSync,
 	renameSync,
-	rmSync,
-	rmdirSync,
 	statSync,
-	unlinkSync,
 	writeFileSync,
 } from "fs";
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "path";
+import { readdir, readFile, rm, rmdir, stat, unlink } from "fs/promises";
+import {
+	basename,
+	dirname,
+	extname,
+	isAbsolute,
+	relative,
+	resolve,
+	sep,
+} from "path";
 
 /*
  * Historique des téléchargements (deemix-history.txt) et liste des artistes
@@ -55,6 +60,15 @@ export interface RemoveFilesResult {
 	removedHistoryLines: number;
 }
 
+// Dernière erreur rencontrée en écrivant l'historique (affichée dans la page Maj_mp3)
+let lastHistoryError: string | null = null;
+
+export function recordHistoryError(error: unknown) {
+	lastHistoryError = error instanceof Error ? error.message : String(error);
+}
+
+export const getLastHistoryError = () => lastHistoryError;
+
 export const getHistoryPath = (downloadLocation: string) =>
 	resolve(downloadLocation, HISTORY_FILENAME);
 
@@ -67,8 +81,8 @@ export const normalizeArtistName = (name: string) =>
 		.trim()
 		.toLowerCase();
 
-// Nom de fichier simplifié (sans accents, ponctuation ni espaces),
-// pour retrouver un morceau malgré les caractères remplacés par deemix.
+// Nom simplifié (sans accents, ponctuation ni espaces), pour retrouver un
+// morceau malgré les caractères remplacés par deemix dans les noms de fichiers.
 const simplify = (value: string) =>
 	String(value ?? "")
 		.normalize("NFD")
@@ -77,6 +91,13 @@ const simplify = (value: string) =>
 		.replaceAll(/[^\p{L}\p{N}]/gu, "");
 
 export const simplifyText = simplify;
+
+/** Clé "artiste + titre" servant à reconnaître un morceau déjà possédé sous un autre ID. */
+export const ownedKey = (artist: string, title: string) => {
+	const simpleArtist = simplify(artist);
+	const simpleTitle = simplify(title);
+	return simpleArtist && simpleTitle ? simpleArtist + simpleTitle : "";
+};
 
 const cleanField = (value: string) =>
 	String(value ?? "")
@@ -113,22 +134,30 @@ export function parseHistoryLine(line: string): HistoryEntry | null {
 	};
 }
 
-// Les IDs sont gardés en mémoire. Le fichier n'est relu que s'il a été
-// modifié depuis (taille ou date), par exemple si l'utilisateur l'édite à la main.
+// Le contenu analysé des fichiers est gardé en mémoire. Un fichier n'est relu
+// que s'il a été modifié depuis (taille ou date), par exemple si l'utilisateur
+// l'édite à la main.
 interface Cached<T> {
 	mtimeMs: number;
 	size: number;
 	value: T;
 }
 
-const historyCache = new Map<string, Cached<Set<string>>>();
+interface HistoryData {
+	entries: HistoryEntry[];
+	ids: Set<string>;
+	owned: Set<string>;
+}
+
+const historyCache = new Map<string, Cached<HistoryData>>();
 const ignoredCache = new Map<string, Cached<Set<string>>>();
 
-function readCached(
-	cache: Map<string, Cached<Set<string>>>,
+function readCached<T>(
+	cache: Map<string, Cached<T>>,
 	filePath: string,
-	parse: (content: string) => Set<string>
-): Set<string> {
+	parse: (content: string) => T,
+	empty: () => T
+): T {
 	try {
 		const stat = statSync(filePath);
 		const cached = cache.get(filePath);
@@ -141,14 +170,14 @@ function readCached(
 	} catch {
 		// Fichier absent ou illisible : liste vide
 		cache.delete(filePath);
-		return new Set<string>();
+		return empty();
 	}
 }
 
 // Met à jour la date/taille mémorisées après notre propre écriture,
 // pour ne pas relire le fichier inutilement.
-function refreshStamp(
-	cache: Map<string, Cached<Set<string>>>,
+function refreshStamp<T>(
+	cache: Map<string, Cached<T>>,
 	filePath: string,
 	reload: () => void
 ) {
@@ -166,30 +195,67 @@ function refreshStamp(
 	}
 }
 
+function parseHistory(content: string): HistoryData {
+	const data: HistoryData = {
+		entries: [],
+		ids: new Set<string>(),
+		owned: new Set<string>(),
+	};
+	for (const line of content.split(/\r?\n/)) {
+		const entry = parseHistoryLine(line);
+		if (!entry) continue;
+		data.entries.push(entry);
+		data.ids.add(entry.id);
+		const key = ownedKey(entry.artist, entry.title);
+		if (key) data.owned.add(key);
+	}
+	return data;
+}
+
+const emptyHistory = (): HistoryData => ({
+	entries: [],
+	ids: new Set<string>(),
+	owned: new Set<string>(),
+});
+
+function loadHistory(downloadLocation: string): HistoryData {
+	return readCached(
+		historyCache,
+		getHistoryPath(downloadLocation),
+		parseHistory,
+		emptyHistory
+	);
+}
+
 export function getHistoryIds(downloadLocation: string): Set<string> {
-	return readCached(historyCache, getHistoryPath(downloadLocation), (content) => {
-		const ids = new Set<string>();
-		for (const line of content.split(/\r?\n/)) {
-			const id = line.split(SEPARATOR)[0].trim();
-			if (id) ids.add(id);
-		}
-		return ids;
-	});
+	return loadHistory(downloadLocation).ids;
 }
 
 export function isInHistory(downloadLocation: string, id: number | string) {
 	return getHistoryIds(downloadLocation).has(String(id));
 }
 
+/** Clés "artiste + titre" de tous les morceaux de l'historique (voir ownedKey). */
+export function getOwnedKeys(downloadLocation: string): Set<string> {
+	return loadHistory(downloadLocation).owned;
+}
+
+/** Vrai si un morceau du même artiste et du même titre est déjà dans l'historique (autre ID). */
+export function isOwnedByTitle(
+	downloadLocation: string,
+	artist: string,
+	title: string
+) {
+	const key = ownedKey(artist, title);
+	return key !== "" && getOwnedKeys(downloadLocation).has(key);
+}
+
+/**
+ * Entrées de l'historique. La liste est partagée avec le cache :
+ * il ne faut pas la modifier.
+ */
 export function readHistoryEntries(downloadLocation: string): HistoryEntry[] {
-	try {
-		return readFileSync(getHistoryPath(downloadLocation), "utf8")
-			.split(/\r?\n/)
-			.map(parseHistoryLine)
-			.filter((entry): entry is HistoryEntry => entry !== null);
-	} catch {
-		return [];
-	}
+	return loadHistory(downloadLocation).entries;
 }
 
 /** Liste des artistes présents dans l'historique, triés par nom. */
@@ -220,9 +286,9 @@ export function appendHistoryEntry(
 	entry: { id: number | string; artist: string; title: string; filePath?: string }
 ) {
 	const historyPath = getHistoryPath(downloadLocation);
-	const ids = getHistoryIds(downloadLocation);
+	const data = loadHistory(downloadLocation);
 	const id = String(entry.id);
-	if (ids.has(id)) return;
+	if (data.ids.has(id)) return;
 
 	let relativePath = "";
 	if (entry.filePath) {
@@ -230,15 +296,21 @@ export function appendHistoryEntry(
 		if (rel && !rel.startsWith("..") && !isAbsolute(rel)) relativePath = rel;
 	}
 
+	const artist = cleanField(entry.artist);
+	const title = cleanField(entry.title);
+	const path = cleanField(relativePath);
+
 	appendFileSync(
 		historyPath,
-		[id, cleanField(entry.artist), cleanField(entry.title), cleanField(relativePath)].join(
-			SEPARATOR
-		) + "\n",
+		[id, artist, title, path].join(SEPARATOR) + "\n",
 		"utf8"
 	);
-	ids.add(id);
-	refreshStamp(historyCache, historyPath, () => getHistoryIds(downloadLocation));
+
+	data.entries.push({ id, artist, title, path });
+	data.ids.add(id);
+	const key = ownedKey(artist, title);
+	if (key) data.owned.add(key);
+	refreshStamp(historyCache, historyPath, () => loadHistory(downloadLocation));
 }
 
 /* ------------------------------------------------------------------ */
@@ -247,14 +319,19 @@ export function appendHistoryEntry(
 
 /** Noms (en minuscules) des artistes présents dans "Artiste Ignoré.txt". */
 export function getIgnoredArtists(downloadLocation: string): Set<string> {
-	return readCached(ignoredCache, getIgnoredPath(downloadLocation), (content) => {
-		const names = new Set<string>();
-		for (const line of content.split(/\r?\n/)) {
-			const name = normalizeArtistName(line);
-			if (name) names.add(name);
-		}
-		return names;
-	});
+	return readCached(
+		ignoredCache,
+		getIgnoredPath(downloadLocation),
+		(content) => {
+			const names = new Set<string>();
+			for (const line of content.split(/\r?\n/)) {
+				const name = normalizeArtistName(line);
+				if (name) names.add(name);
+			}
+			return names;
+		},
+		() => new Set<string>()
+	);
 }
 
 export function isArtistIgnored(downloadLocation: string, artist: string) {
@@ -287,14 +364,16 @@ export function addIgnoredArtists(
 			if (content.length > 0 && !content.endsWith("\n")) prefix = "\n";
 		}
 		appendFileSync(ignoredPath, prefix + added.join("\n") + "\n", "utf8");
-		refreshStamp(ignoredCache, ignoredPath, () => getIgnoredArtists(downloadLocation));
+		refreshStamp(ignoredCache, ignoredPath, () =>
+			getIgnoredArtists(downloadLocation)
+		);
 	}
 
 	return added;
 }
 
 /* ------------------------------------------------------------------ */
-/* Suppression des morceaux d'artistes ignorés                          */
+/* Suppression des morceaux d'artistes ignorés (asynchrone)             */
 /* ------------------------------------------------------------------ */
 
 function isInside(root: string, target: string) {
@@ -302,21 +381,33 @@ function isInside(root: string, target: string) {
 	return target.startsWith(rootWithSep);
 }
 
+async function pathExists(target: string) {
+	try {
+		await stat(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 // Index des fichiers audio du dossier (nom simplifié -> chemins), pour les
 // anciennes lignes d'historique qui n'ont pas de chemin enregistré.
-function indexAudioFiles(root: string) {
+async function indexAudioFiles(root: string) {
 	const index = new Map<string, string[]>();
-	const walk = (folder: string) => {
+	const pending = [root];
+
+	while (pending.length > 0) {
+		const folder = pending.pop() as string;
 		let items;
 		try {
-			items = readdirSync(folder, { withFileTypes: true });
+			items = await readdir(folder, { withFileTypes: true });
 		} catch {
-			return;
+			continue;
 		}
 		for (const item of items) {
 			const fullPath = resolve(folder, item.name);
 			if (item.isDirectory()) {
-				walk(fullPath);
+				pending.push(fullPath);
 			} else if (AUDIO_EXTENSIONS.has(extname(item.name).toLowerCase())) {
 				const key = simplify(basename(item.name, extname(item.name)));
 				if (!key) continue;
@@ -325,36 +416,31 @@ function indexAudioFiles(root: string) {
 				index.set(key, list);
 			}
 		}
-	};
-	walk(root);
+	}
 	return index;
 }
 
-const folderMatchesArtist = (folderName: string, artist: string) => {
-	const wantedName = simplify(artist);
-	return wantedName !== "" && simplify(folderName) === wantedName;
-};
-
 // Dossier de l'artiste parmi les dossiers qui contiennent le fichier
 // (le plus haut dont le nom correspond à l'artiste), ou null.
-function findArtistFolder(root: string, filePath: string, artist: string) {
+function findArtistFolder(root: string, filePath: string, simpleArtist: string) {
+	if (!simpleArtist) return null;
 	const rel = relative(root, dirname(filePath));
 	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
 	const parts = rel.split(sep);
 	for (let i = 0; i < parts.length; i++) {
-		if (folderMatchesArtist(parts[i], artist)) {
+		if (simplify(parts[i]) === simpleArtist) {
 			return resolve(root, ...parts.slice(0, i + 1));
 		}
 	}
 	return null;
 }
 
-function removeEmptyParents(root: string, startFolder: string) {
+async function removeEmptyParents(root: string, startFolder: string) {
 	let folder = startFolder;
 	while (folder !== root && isInside(root, folder)) {
 		try {
-			if (readdirSync(folder).length > 0) return;
-			rmdirSync(folder);
+			if ((await readdir(folder)).length > 0) return;
+			await rmdir(folder);
 		} catch {
 			return;
 		}
@@ -368,11 +454,14 @@ function removeEmptyParents(root: string, startFolder: string) {
  * puis retire leurs lignes de deemix-history.txt (ainsi, si l'artiste est un jour
  * retiré de la liste des ignorés, ses morceaux pourront être retéléchargés).
  * Rien n'est jamais supprimé en dehors du dossier de téléchargement.
+ *
+ * Les opérations sur les fichiers sont asynchrones, pour ne pas bloquer le serveur
+ * (et donc l'interface et les téléchargements) sur une grosse bibliothèque.
  */
-export function deleteTracksOfArtists(
+export async function deleteTracksOfArtists(
 	downloadLocation: string,
 	artists: string[]
-): RemoveFilesResult {
+): Promise<RemoveFilesResult> {
 	const result: RemoveFilesResult = {
 		deleted: 0,
 		foldersDeleted: 0,
@@ -386,16 +475,11 @@ export function deleteTracksOfArtists(
 	const historyPath = getHistoryPath(downloadLocation);
 	if (!existsSync(historyPath)) return result;
 
-	const lines = readFileSync(historyPath, "utf8").split(/\r?\n/);
-	const keptLines: string[] = [];
 	const targets: HistoryEntry[] = [];
-
-	for (const line of lines) {
+	for (const line of (await readFile(historyPath, "utf8")).split(/\r?\n/)) {
 		const entry = parseHistoryLine(line);
 		if (entry && wanted.has(normalizeArtistName(entry.artist))) {
 			targets.push(entry);
-		} else {
-			keptLines.push(line);
 		}
 	}
 
@@ -406,25 +490,26 @@ export function deleteTracksOfArtists(
 
 	for (const entry of targets) {
 		const candidates: string[] = [];
+		const simpleArtist = simplify(entry.artist);
 
 		if (entry.path) {
 			candidates.push(resolve(root, entry.path));
 		} else {
-			audioIndex ??= indexAudioFiles(root);
-			const key = simplify(entry.artist) + simplify(entry.title);
+			audioIndex ??= await indexAudioFiles(root);
+			const key = simpleArtist + simplify(entry.title);
 			if (key) candidates.push(...(audioIndex.get(key) ?? []));
 		}
 
 		let deletedOne = false;
 		for (const file of candidates) {
 			if (!isInside(root, file) || alreadyDeleted.has(file)) continue;
-			const artistFolder = findArtistFolder(root, file, entry.artist);
+			const artistFolder = findArtistFolder(root, file, simpleArtist);
 			if (artistFolder) artistFolders.add(artistFolder);
 			try {
-				if (!statSync(file).isFile()) continue;
-				unlinkSync(file);
+				if (!(await stat(file)).isFile()) continue;
+				await unlink(file);
 				alreadyDeleted.add(file);
-				removeEmptyParents(root, dirname(file));
+				await removeEmptyParents(root, dirname(file));
 				deletedOne = true;
 			} catch {
 				// fichier absent ou verrouillé : on continue
@@ -437,10 +522,10 @@ export function deleteTracksOfArtists(
 
 	// Dossiers des artistes : ceux repérés via les chemins des morceaux,
 	// et les dossiers de premier niveau portant le nom de l'artiste.
+	const simpleArtists = new Set(artists.map(simplify).filter(Boolean));
 	try {
-		for (const item of readdirSync(root, { withFileTypes: true })) {
-			if (!item.isDirectory()) continue;
-			if (artists.some((artist) => folderMatchesArtist(item.name, artist))) {
+		for (const item of await readdir(root, { withFileTypes: true })) {
+			if (item.isDirectory() && simpleArtists.has(simplify(item.name))) {
 				artistFolders.add(resolve(root, item.name));
 			}
 		}
@@ -450,12 +535,14 @@ export function deleteTracksOfArtists(
 
 	const removedFolders: string[] = [];
 	for (const folder of [...artistFolders].sort((a, b) => a.length - b.length)) {
-		if (folder === root || !isInside(root, folder) || !existsSync(folder)) continue;
+		if (folder === root || !isInside(root, folder) || !(await pathExists(folder))) {
+			continue;
+		}
 		try {
-			rmSync(folder, { recursive: true, force: true });
+			await rm(folder, { recursive: true, force: true });
 			removedFolders.push(folder);
 			result.foldersDeleted += 1;
-			removeEmptyParents(root, dirname(folder));
+			await removeEmptyParents(root, dirname(folder));
 		} catch {
 			// dossier verrouillé : on continue
 		}
@@ -464,21 +551,30 @@ export function deleteTracksOfArtists(
 	// Un morceau introuvable seul, mais dont le dossier d'artiste a été supprimé,
 	// est considéré comme supprimé.
 	for (const entry of missingEntries) {
-		const removedWithFolder = removedFolders.some((folder) =>
-			folderMatchesArtist(basename(folder), entry.artist)
-		);
+		const simpleArtist = simplify(entry.artist);
+		const removedWithFolder =
+			simpleArtist !== "" &&
+			removedFolders.some((folder) => simplify(basename(folder)) === simpleArtist);
 		if (removedWithFolder) result.deleted += 1;
 		else result.notFound += 1;
 	}
 
-	// Réécriture de l'historique sans les lignes des artistes ignorés
+	// Réécriture de l'historique sans les lignes des artistes ignorés.
+	// Cette dernière étape est synchrone et relit le fichier juste avant d'écrire :
+	// un téléchargement terminé pendant la suppression n'est ainsi jamais perdu.
 	// (écriture dans un fichier temporaire puis remplacement, pour éviter toute perte)
+	const keptLines: string[] = [];
+	let removedLines = 0;
+	for (const line of readFileSync(historyPath, "utf8").split(/\r?\n/)) {
+		const entry = parseHistoryLine(line);
+		if (entry && wanted.has(normalizeArtistName(entry.artist))) removedLines += 1;
+		else keptLines.push(line);
+	}
 	const temporaryPath = `${historyPath}.tmp`;
-	const content = keptLines.join("\n");
-	writeFileSync(temporaryPath, content, "utf8");
+	writeFileSync(temporaryPath, keptLines.join("\n"), "utf8");
 	renameSync(temporaryPath, historyPath);
 	historyCache.delete(historyPath);
-	result.removedHistoryLines = targets.length;
+	result.removedHistoryLines = removedLines;
 
 	return result;
 }

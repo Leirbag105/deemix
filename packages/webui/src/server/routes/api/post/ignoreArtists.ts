@@ -1,3 +1,4 @@
+import { forgetOwnedAlbumsOf, saveMajMp3Cache } from "../../../majMp3Cache.js";
 import { type ApiHandler } from "../../../types.js";
 import { utils } from "deemix";
 
@@ -9,7 +10,7 @@ export interface IgnoreArtistsData {
 
 // 1. Ajoute les artistes cochés dans "Artiste Ignoré.txt"
 // 2. Supprime leurs morceaux et leur dossier du dossier de téléchargement
-const handler: ApiHandler["handler"] = (req, res) => {
+const handler: ApiHandler["handler"] = async (req, res) => {
 	const deemix = req.app.get("deemix");
 	const downloadLocation: string = deemix.settings.downloadLocation;
 	const { artists }: IgnoreArtistsData = req.body ?? {};
@@ -22,7 +23,12 @@ const handler: ApiHandler["handler"] = (req, res) => {
 	try {
 		const names = artists.map((name) => String(name));
 		const added = utils.addIgnoredArtists(downloadLocation, names);
-		const files = utils.deleteTracksOfArtists(downloadLocation, names);
+		const files = await utils.deleteTracksOfArtists(downloadLocation, names);
+
+		// Leurs morceaux ne sont plus dans l'historique : les albums mémorisés
+		// comme "déjà possédés" pour ces artistes doivent être réexaminés
+		forgetOwnedAlbumsOf(names.map((name) => utils.normalizeArtistName(name)));
+		saveMajMp3Cache();
 
 		res.send({
 			result: true,
