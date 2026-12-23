@@ -9,11 +9,11 @@ const handler: ApiHandler["handler"] = (req, res) => {
 	const deemix = req.app.get("deemix");
 	const downloadLocation: string = deemix.settings.downloadLocation;
 
+	// Les artistes de "Artiste Ignoré.txt" ne sont pas proposés dans la liste
 	const ignored = utils.getIgnoredArtists(downloadLocation);
-	const artists = utils.getHistoryArtists(downloadLocation).map((artist) => ({
-		...artist,
-		ignored: ignored.has(utils.normalizeArtistName(artist.name)),
-	}));
+	const artists = utils
+		.getHistoryArtists(downloadLocation)
+		.filter((artist) => !ignored.has(utils.normalizeArtistName(artist.name)));
 
 	// Informations de diagnostic sur le fichier d'historique réellement utilisé
 	const historyPath = utils.getHistoryPath(downloadLocation);

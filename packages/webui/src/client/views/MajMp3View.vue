@@ -8,7 +8,6 @@ import { useI18n } from "vue-i18n";
 interface HistoryArtist {
 	name: string;
 	count: number;
-	ignored: boolean;
 }
 
 interface NewAlbum {
@@ -37,7 +36,6 @@ const isConfirming = ref(false);
 const filter = ref("");
 const selected = ref<Set<string>>(new Set());
 
-// Les artistes déjà ignorés (fichier édité à la main) ne sont plus sélectionnables
 const visibleArtists = computed(() => {
 	const text = filter.value.trim().toLowerCase();
 	return artists.value.filter(
@@ -80,7 +78,6 @@ async function loadArtists() {
 }
 
 function toggleArtist(artist: HistoryArtist) {
-	if (artist.ignored) return;
 	const next = new Set(selected.value);
 	if (next.has(artist.name)) next.delete(artist.name);
 	else next.add(artist.name);
@@ -91,7 +88,7 @@ function toggleArtist(artist: HistoryArtist) {
 function selectVisible() {
 	const next = new Set(selected.value);
 	for (const artist of visibleArtists.value) {
-		if (!artist.ignored) next.add(artist.name);
+		next.add(artist.name);
 	}
 	selected.value = next;
 	isConfirming.value = false;
@@ -280,21 +277,16 @@ onMounted(loadArtists);
 				<li v-for="artist in visibleArtists" :key="artist.name">
 					<label
 						class="hover:bg-panels-bg flex cursor-pointer items-center gap-3 rounded px-2 py-1"
-						:class="{ 'cursor-not-allowed opacity-50': artist.ignored }"
 					>
 						<input
 							type="checkbox"
 							class="accent-primary h-4 w-4"
 							:checked="selected.has(artist.name)"
-							:disabled="artist.ignored"
 							@change="toggleArtist(artist)"
 						/>
 						<span>{{ artist.name }}</span>
 						<span class="text-sm opacity-60">
 							({{ t("majMp3.tracks", { count: artist.count }) }})
-						</span>
-						<span v-if="artist.ignored" class="text-sm">
-							- {{ t("majMp3.alreadyIgnored") }}
 						</span>
 					</label>
 				</li>

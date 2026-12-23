@@ -500,7 +500,6 @@ const en = {
 		clear: "Untick all",
 		selected: "{count} artist(s) selected",
 		tracks: "{count} track(s)",
-		alreadyIgnored: "already ignored",
 		ignoreButton: "Artist Ignoré",
 		confirmTitle: "Please confirm",
 		confirmText: "{count} artist(s) will be added to the ignored list and their {tracks} track(s) and their folder will be permanently deleted from your download folder. This cannot be undone.",

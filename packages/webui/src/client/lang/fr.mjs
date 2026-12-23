@@ -498,7 +498,6 @@ const fr = {
 		clear: "Tout décocher",
 		selected: "{count} artiste(s) sélectionné(s)",
 		tracks: "{count} morceau(x)",
-		alreadyIgnored: "déjà ignoré",
 		ignoreButton: "Artist Ignoré",
 		confirmTitle: "Confirmation",
 		confirmText: "{count} artiste(s) seront ajoutés à la liste des artistes ignorés, et leur dossier ainsi que leurs {tracks} morceau(x) seront supprimés définitivement de votre dossier de téléchargement. Cette action est irréversible.",
