@@ -1,5 +1,31 @@
 # deemix-webui
 
+## 5.0.2
+
+### Patch Changes
+
+- 5ade150: Fix 403s behind reverse proxies such as Caddy; allow your proxy's address with `DEEMIX_ALLOWED_HOSTS`.
+
+## 5.0.1
+
+### Patch Changes
+
+- 53ade47: Apply DEEMIX_MUSIC_DIR to the download location on every Docker start
+- 308934f: fix(webui): start search tabs from index 0 and fetch them on tab switch
+
+## 5.0.0
+
+### Major Changes
+
+- 9b873d2: Harden the web UI server against cross-origin and LAN requests; it now binds to `127.0.0.1` by default in both the web UI and the GUI. To allow LAN access, set `DEEMIX_HOST=0.0.0.0` or pass `--host 0.0.0.0` (the Docker image already sets `DEEMIX_HOST`). Reverse proxies that rewrite the `Host` header must send `X-Forwarded-Host`, and the post-download command can now only be changed in `config.json`.
+
+### Patch Changes
+
+- 9b74394: Keep custom download location across Docker restarts
+- Updated dependencies [9b873d2]
+  - deezer-sdk@1.10.3
+  - deemix@3.14.2
+
 ## 4.8.0
 
 ### Minor Changes

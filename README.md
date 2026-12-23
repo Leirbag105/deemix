@@ -56,7 +56,7 @@ You'll probably want to at least map the download and config folders, as well as
 | `-p 6595:6595`                          | Port mapped to the host                                   |              |
 | `-e DEEMIX_SERVER_PORT=6595`            | Port to expose the server on                              | `6595`       |
 | `-e DEEMIX_DATA_DIR=/config`            | Path to the config folder                                 | `/config`    |
-| `-e DEEMIX_MUSIC_DIR=/downloads`        | Path to the music folder                                  | `/downloads` |
+| `-e DEEMIX_MUSIC_DIR=/downloads`        | Music folder path, overrides the GUI setting when set     | `/downloads` |
 | `-e DEEMIX_HOST=0.0.0.0`                | Host to bind the server to                                | `0.0.0.0`    |
 | `-e DEEMIX_SINGLE_USER=true`            | Enables single user mode                                  | `true`       |
 | `-e PUID=1000`                          | User ID to use for downloaded files                       | `1000`       |
@@ -96,13 +96,21 @@ Downloads are performed as `PUID:PGID`, so files are owned the same way as web U
 Build and run the webui server or cli reproducibly with [Nix](https://nixos.org) (flakes enabled):
 
 ```bash
-nix run github:bambanah/deemix#webui      # start the webui server on 0.0.0.0:6595
+nix run github:bambanah/deemix#webui      # start the webui server on 127.0.0.1:6595
 nix run github:bambanah/deemix#cli -- <url>  # download a track/playlist
 
 nix build github:bambanah/deemix#webui    # build only, result in ./result
 ```
 
 A dev shell with the pinned node + pnpm is available via `nix develop`.
+
+### Running behind a reverse proxy
+
+To open deemix at your own web address through a reverse proxy like Caddy or nginx, tell deemix that address before starting it by setting the `DEEMIX_ALLOWED_HOSTS` environment variable, for example `DEEMIX_ALLOWED_HOSTS=music.example.com`. Otherwise deemix will refuse requests from the proxy. To use more than one address, separate them with commas. Docker users can skip this step.
+
+If you use nginx, also add `proxy_set_header X-Forwarded-Host $host;` to its config for deemix.
+
+If the page shows a blank screen or a "403" error, check the deemix log for a line starting with "Rejected". It shows the address deemix received, which you can add to `DEEMIX_ALLOWED_HOSTS`.
 
 ## Feature requests
 

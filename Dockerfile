@@ -32,7 +32,7 @@ COPY --from=builder /app/out/full/ .
 RUN --mount=type=secret,id=turbo_token,env=TURBO_TOKEN \
     pnpm turbo build --filter=deemix-webui... --filter=deemix-cli...
 
-FROM ghcr.io/linuxserver/baseimage-alpine:3.24 AS runner
+FROM ghcr.io/linuxserver/baseimage-alpine:3.25 AS runner
 
 RUN apk add --no-cache nodejs>=24.0.0
 
@@ -41,7 +41,6 @@ COPY --from=installer /app /app
 COPY --chown=root:root docker/ /
 
 ENV DEEMIX_DATA_DIR=/config/
-ENV DEEMIX_MUSIC_DIR=/downloads/
 ENV DEEMIX_SERVER_PORT=6595
 ENV DEEMIX_SINGLE_USER=true
 ENV DEEMIX_HOST=0.0.0.0
